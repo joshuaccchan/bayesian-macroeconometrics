@@ -56,7 +56,7 @@ Z_tr     <- cbind(rep(1, T_tr_eff), X_tilde_tr)
 A_tr     <- qr.solve(Z_tr, Y_train[(p+1):T_train, ])
 E_tr     <- Y_train[(p+1):T_train, ] - Z_tr %*% A_tr
 Sig_tr   <- crossprod(E_tr)/T_tr_eff
-beta_ols <- as.vector(t(A_tr))
+beta_ols <- as.vector(A_tr)              # equation by equation, as in beta_t
 Vb_ols   <- kronecker(Sig_tr, solve(crossprod(Z_tr)))
 
 # l_OLS from modified-Cholesky Sig_tr = L^{-1} D (L')^{-1}
@@ -98,10 +98,12 @@ prior$sigh2_nu <- 1 * rep(1, n)
 prior$sigh2_S0 <- 0.5 * rep(1, n)
 
 # run the Gibbs sampler
+# The last argument integrates beta_0 and l_0 out of the beta_t and l_t
+# path draws to improve mixing.
 cat(sprintf("Running Gibbs sampler for TVP-VAR (nsim=%d, burnin=%d) ...\n",
             nsim, burnin))
 t_start <- Sys.time()
-out <- estimate_TVPVAR(Y_est, p, prior, nsim, burnin)
+out <- estimate_TVPVAR(Y_est, p, prior, nsim, burnin, TRUE)
 cat(sprintf("Elapsed time is %.1f seconds.\n",
             as.numeric(difftime(Sys.time(), t_start, units = "secs"))))
 store_beta <- out$store_beta

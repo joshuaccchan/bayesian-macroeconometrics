@@ -54,7 +54,7 @@ Z_tr = np.hstack((np.ones((T_tr_eff, 1)), X_tilde_tr))
 A_tr = np.linalg.lstsq(Z_tr, Y_train[p:, :], rcond=None)[0]
 E_tr = Y_train[p:, :] - Z_tr @ A_tr
 Sig_tr = E_tr.T @ E_tr/T_tr_eff
-beta_ols = A_tr.T.flatten(order='F')     # reshape(A_tr', nk, 1)
+beta_ols = A_tr.flatten(order='F')       # equation by equation, as in beta_t
 Vb_ols = np.kron(Sig_tr, np.linalg.inv(Z_tr.T @ Z_tr))
 
 # l_OLS from modified-Cholesky Sig_tr = L^{-1} D (L')^{-1}
@@ -93,10 +93,12 @@ prior['sigh2_nu'] = 1*np.ones(n)
 prior['sigh2_S0'] = 0.5*np.ones(n)
 
 # run the Gibbs sampler
+# The last argument integrates beta_0 and l_0 out of the beta_t and l_t
+# path draws to improve mixing.
 print(f'Running Gibbs sampler for TVP-VAR (nsim={nsim}, burnin={burnin}) ...')
 start = time.time()
 store_beta, store_l, store_h, _, store_Q = \
-    estimate_TVPVAR(Y_est, p, prior, nsim, burnin)[:5]
+    estimate_TVPVAR(Y_est, p, prior, nsim, burnin, True)[:5]
 print(f'Elapsed time is {time.time() - start:.1f} seconds.')
 Q_mean = store_Q.mean(axis=0).reshape(nk, nk, order='F')
 print(f'\nQ posterior mean diag stats: min={np.min(np.diag(Q_mean)):.3e} '

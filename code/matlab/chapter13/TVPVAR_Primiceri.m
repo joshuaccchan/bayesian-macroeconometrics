@@ -44,7 +44,7 @@ Z_tr     = [ones(T_tr_eff, 1) X_tilde_tr];
 A_tr     = Z_tr \ Y_train(p+1:end, :);
 E_tr     = Y_train(p+1:end, :) - Z_tr * A_tr;
 Sig_tr   = (E_tr' * E_tr) / T_tr_eff;
-beta_ols = reshape(A_tr', nk, 1);
+beta_ols = A_tr(:);                      % equation by equation, as in beta_t
 Vb_ols   = kron(Sig_tr, (Z_tr' * Z_tr) \ eye(k));
 
 % l_OLS from modified-Cholesky Sig_tr = L^{-1} D (L')^{-1}
@@ -86,9 +86,12 @@ prior.sigh2_nu = 1 * ones(n, 1);
 prior.sigh2_S0 = 0.5 * ones(n, 1);
 
 % run the Gibbs sampler
+% The last argument integrates beta_0 and l_0 out of the beta_t and l_t
+% path draws to improve mixing.
 fprintf('Running Gibbs sampler for TVP-VAR (nsim=%d, burnin=%d) ...\n', nsim, burnin);
 tic;
-[store_beta, store_l, store_h, ~, store_Q] = estimate_TVPVAR(Y_est, p, prior, nsim, burnin);
+[store_beta, store_l, store_h, ~, store_Q] = ...
+    estimate_TVPVAR(Y_est, p, prior, nsim, burnin, true);
 toc;
 Q_mean = reshape(mean(store_Q, 1), nk, nk);
 fprintf('\nQ posterior mean diag stats: min=%.3e median=%.3e max=%.3e\n', ...

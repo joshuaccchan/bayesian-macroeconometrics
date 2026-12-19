@@ -1,6 +1,6 @@
 function [store_beta, store_l, store_h, store_Sig_t, store_Q, store_S, ...
     store_sigh2, store_beta0, store_l0, store_h0] ...
-        = estimate_TVPVAR(Y, p, prior, nsim, burnin)
+        = estimate_TVPVAR(Y, p, prior, nsim, burnin, integrate_init)
 % estimate_TVPVAR.m
 % Implements a Gibbs sampler for the TVP-VAR with stochastic
 % volatility of Primiceri (2005); see Section 13.2 of the textbook.
@@ -33,6 +33,12 @@ function [store_beta, store_l, store_h, store_Sig_t, store_Q, store_S, ...
 %       S_nu (1 x (n-1) vector), S_S0 (1 x (n-1) cell, S_S0{j} is j x j SPD)
 %       sigh2_nu (n x 1), sigh2_S0 (n x 1)
 %   nsim, burnin : MCMC settings.
+%   integrate_init : optional, default false. If true, the paths of beta_t
+%            and l_t are drawn with beta_0 and l_0 integrated out, using
+%            beta_1 ~ N(beta0_mean, beta0_var + Q) and
+%            l_1 ~ N(l0_mean, l0_var + S); beta_0 and l_0 are then drawn
+%            given beta_1 and l_1 as before. The chain mixes much faster
+%            when Q and S are small.
 %
 % Outputs (post-burn-in)
 %   store_beta  : nsim x (T*nk)
@@ -51,6 +57,9 @@ k  = 1 + n*p;
 nk = n*k;
 m  = n*(n-1)/2;
 T  = Tall - p;
+if nargin < 6
+    integrate_init = false;
+end
 
 % construct X and y
 Yeff = Y(p+1:end, :);
@@ -66,6 +75,7 @@ X = SURform([ones(n*T, 1) kron(X_tilde, ones(n, 1))]);
 % covariance A is kron(HtH, inv(A)).
 H   = speye(T) - sparse(2:T, 1:T-1, ones(T-1, 1), T, T);
 HtH = H' * H;
+e1  = sparse(1, 1, 1, T, T);   % first block, where the initial state enters
 
 % prior
 beta0_mean = prior.beta0_mean(:);
@@ -124,9 +134,15 @@ for isim = 1:nsim + burnin
     iQ = Q \ eye(nk);
     HiQH = kron(HtH, iQ);
     rhs_b = zeros(T*nk, 1);
-    rhs_b(1:nk) = iQ * beta0;
     XiSig = X' * iSig_big;
-    Kbeta = HiQH + XiSig * X;
+    if integrate_init   % beta_1 ~ N(beta0_mean, beta0_var + Q)
+        iV1 = (prior.beta0_var + Q) \ eye(nk);
+        rhs_b(1:nk) = iV1 * beta0_mean;
+        Kbeta = HiQH + kron(e1, iV1 - iQ) + XiSig * X;
+    else
+        rhs_b(1:nk) = iQ * beta0;
+        Kbeta = HiQH + XiSig * X;
+    end
     Cb = chol(Kbeta, 'lower');
     beta_hat = Cb' \ (Cb \ (rhs_b + XiSig * y));
     beta = beta_hat + Cb' \ randn(T*nk, 1);
@@ -141,9 +157,15 @@ for isim = 1:nsim + burnin
     iSmat   = sparse(iS_I, iS_J, iS_V, m, m);
     HliSHl  = kron(HtH, iSmat);
     rhs_l = zeros(T*m, 1);
-    rhs_l(1:m) = iSmat * l0;
     EiD = E_big' * iD;
-    Kl = HliSHl + EiD * E_big;
+    if integrate_init   % l_1 ~ N(l0_mean, l0_var + S)
+        iV1 = (prior.l0_var + blkdiag(S{:})) \ eye(m);
+        rhs_l(1:m) = iV1 * l0_mean;
+        Kl = HliSHl + kron(e1, iV1 - iSmat) + EiD * E_big;
+    else
+        rhs_l(1:m) = iSmat * l0;
+        Kl = HliSHl + EiD * E_big;
+    end
     Cl = chol(Kl, 'lower');
     l_hat = Cl' \ (Cl \ (rhs_l + EiD * eps_full));
     l = l_hat + Cl' \ randn(T*m, 1);

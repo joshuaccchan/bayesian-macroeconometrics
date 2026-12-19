@@ -30,6 +30,12 @@ Inputs
       S_nu (length n-1), S_S0 (length n-1 list, S_S0[j-1] is j x j SPD)
       sigh2_nu (n,), sigh2_S0 (n,)
   nsim, burnin : MCMC settings.
+  integrate_init : optional, default False. If True, the paths of beta_t
+           and l_t are drawn with beta_0 and l_0 integrated out, using
+           beta_1 ~ N(beta0_mean, beta0_var + Q) and
+           l_1 ~ N(l0_mean, l0_var + S); beta_0 and l_0 are then drawn
+           given beta_1 and l_1 as before. The chain mixes much faster
+           when Q and S are small.
 
 Outputs (post-burn-in)
   store_beta  : nsim x (T*nk)
@@ -54,7 +60,7 @@ from SURform import SURform
 from SVRW import SVRW
 
 
-def estimate_TVPVAR(Y, p, prior, nsim, burnin):
+def estimate_TVPVAR(Y, p, prior, nsim, burnin, integrate_init=False):
     Tall, n = Y.shape
     k = 1 + n*p
     nk = n*k
@@ -76,6 +82,8 @@ def estimate_TVPVAR(Y, p, prior, nsim, burnin):
     H = sparse.eye_array(T, format='csc') - sparse.csc_array(
         (np.ones(T-1), (np.arange(1, T), np.arange(T-1))), shape=(T, T))
     HtH = (H.T @ H).tocsc()
+    # first block, where the initial state enters
+    e1 = sparse.csc_array(([1.0], ([0], [0])), shape=(T, T))
 
     # prior
     beta0_mean = np.asarray(prior['beta0_mean']).flatten()
@@ -139,9 +147,15 @@ def estimate_TVPVAR(Y, p, prior, nsim, burnin):
         iQ = np.linalg.inv(Q)
         HiQH = sparse.kron(HtH, sparse.csc_array(iQ), format='csc')
         rhs_b = np.zeros(T*nk)
-        rhs_b[:nk] = iQ @ beta0
         XiSig = (X.T @ iSig_big).tocsc()
-        Kbeta = (HiQH + XiSig @ X).tocsc()
+        if integrate_init:    # beta_1 ~ N(beta0_mean, beta0_var + Q)
+            iV1 = np.linalg.inv(prior['beta0_var'] + Q)
+            rhs_b[:nk] = iV1 @ beta0_mean
+            Kbeta = (HiQH + sparse.kron(e1, sparse.csc_array(iV1 - iQ))
+                     + XiSig @ X).tocsc()
+        else:
+            rhs_b[:nk] = iQ @ beta0
+            Kbeta = (HiQH + XiSig @ X).tocsc()
         ab = band_from_sparse(Kbeta, u_b)
         beta_hat = solveh_banded(ab, rhs_b + XiSig @ y)
         Ub = cholesky_banded(ab)           # Kbeta = Ub'Ub with Ub upper banded
@@ -156,9 +170,15 @@ def estimate_TVPVAR(Y, p, prior, nsim, burnin):
         iSmat = blockdiag_inv(S)
         HliSHl = sparse.kron(HtH, sparse.csc_array(iSmat), format='csc')
         rhs_l = np.zeros(T*m)
-        rhs_l[:m] = iSmat @ l0
         EiD = (E_big.T @ iD).tocsc()
-        Kl = (HliSHl + EiD @ E_big).tocsc()
+        if integrate_init:    # l_1 ~ N(l0_mean, l0_var + S)
+            iV1 = np.linalg.inv(prior['l0_var'] + block_diag(*S))
+            rhs_l[:m] = iV1 @ l0_mean
+            Kl = (HliSHl + sparse.kron(e1, sparse.csc_array(iV1 - iSmat))
+                  + EiD @ E_big).tocsc()
+        else:
+            rhs_l[:m] = iSmat @ l0
+            Kl = (HliSHl + EiD @ E_big).tocsc()
         abl = band_from_sparse(Kl, u_l)
         l_hat = solveh_banded(abl, rhs_l + EiD @ eps_full)
         Ul = cholesky_banded(abl)          # Kl = Ul'Ul with Ul upper banded

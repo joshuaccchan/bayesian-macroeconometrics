@@ -30,6 +30,12 @@
 #       S_nu (length n-1 vector), S_S0 (length n-1 list, S_S0[[j]] is j x j SPD)
 #       sigh2_nu (n), sigh2_S0 (n)
 #   nsim, burnin : MCMC settings.
+#   integrate_init : optional, default FALSE. If TRUE, the paths of beta_t
+#            and l_t are drawn with beta_0 and l_0 integrated out, using
+#            beta_1 ~ N(beta0_mean, beta0_var + Q) and
+#            l_1 ~ N(l0_mean, l0_var + S); beta_0 and l_0 are then drawn
+#            given beta_1 and l_1 as before. The chain mixes much faster
+#            when Q and S are small.
 #
 # Outputs (post-burn-in, returned in a list)
 #   store_beta  : nsim x (T*nk)
@@ -58,7 +64,8 @@ iwishrnd <- function(S, df) {
     crossprod(forwardsolve(A, C))   # = (A^{-1} C)' (A^{-1} C)
 }
 
-estimate_TVPVAR <- function(Y, p, prior, nsim, burnin) {
+estimate_TVPVAR <- function(Y, p, prior, nsim, burnin,
+                            integrate_init = FALSE) {
 
 Tall <- nrow(Y)
 n    <- ncol(Y)
@@ -82,6 +89,7 @@ X <- SURform(cbind(rep(1, n*T), kronecker(X_tilde, rep(1, n))))
 H   <- Diagonal(T) - sparseMatrix(i = 2:T, j = 1:(T-1), x = rep(1, T-1),
                                   dims = c(T, T))
 HtH <- crossprod(H)
+e1  <- sparseMatrix(i = 1, j = 1, x = 1, dims = c(T, T))  # first block
 
 # prior
 beta0_mean <- as.numeric(prior$beta0_mean)
@@ -152,10 +160,17 @@ for (isim in 1:(nsim + burnin)) {
     iQ <- solve(Q)
     HiQH <- kronecker(HtH, iQ)
     rhs_b <- numeric(T*nk)
-    rhs_b[1:nk] <- as.numeric(iQ %*% beta0)
     XiSig <- crossprod(X, iSig_big)
     # Kbeta is banded with bandwidth 2*nk-1; keep it sparse and never densify
-    Kbeta <- forceSymmetric(HiQH + XiSig %*% X)
+    if (integrate_init) {   # beta_1 ~ N(beta0_mean, beta0_var + Q)
+        iV1 <- solve(prior$beta0_var + Q)
+        rhs_b[1:nk] <- as.numeric(iV1 %*% beta0_mean)
+        Kbeta <- forceSymmetric(HiQH + kronecker(e1, iV1 - iQ) +
+                                XiSig %*% X)
+    } else {
+        rhs_b[1:nk] <- as.numeric(iQ %*% beta0)
+        Kbeta <- forceSymmetric(HiQH + XiSig %*% X)
+    }
     Cb <- chol(Kbeta)   # upper factor: Kbeta = t(Cb) %*% Cb
     beta_hat <- solve(Cb, solve(t(Cb), rhs_b + as.numeric(XiSig %*% y)))
     beta <- as.numeric(beta_hat + solve(Cb, rnorm(T*nk)))
@@ -169,9 +184,16 @@ for (isim in 1:(nsim + burnin)) {
     iSmat <- blockdiag_inv(S, m)
     HliSHl <- kronecker(HtH, iSmat)
     rhs_l <- numeric(T*m)
-    rhs_l[1:m] <- as.numeric(iSmat %*% l0)
     EiD <- crossprod(E_big, iD)
-    Kl <- forceSymmetric(HliSHl + EiD %*% E_big)
+    if (integrate_init) {   # l_1 ~ N(l0_mean, l0_var + S)
+        iV1 <- solve(prior$l0_var + as.matrix(bdiag(S)))
+        rhs_l[1:m] <- as.numeric(iV1 %*% l0_mean)
+        Kl <- forceSymmetric(HliSHl + kronecker(e1, iV1 - as.matrix(iSmat)) +
+                             EiD %*% E_big)
+    } else {
+        rhs_l[1:m] <- as.numeric(iSmat %*% l0)
+        Kl <- forceSymmetric(HliSHl + EiD %*% E_big)
+    }
     Cl <- chol(Kl)
     l_hat <- solve(Cl, solve(t(Cl), rhs_l + as.numeric(EiD %*% eps_full)))
     l <- as.numeric(l_hat + solve(Cl, rnorm(T*m)))
